@@ -12,6 +12,8 @@ The public repository starts with fresh history under Biraz Dev. Earlier
 commits remain in the private `Loom-archive` repository and the verified
 local bundle `~/Archives/Loom-history-2026-12-17.bundle`. To inspect them,
 clone the bundle into a separate folder. Keep that history private.
+[HISTORY.md](HISTORY.md) tells the story of those commits, with their messages,
+for everyone.
 
 ## Original design notes
 
