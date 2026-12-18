@@ -1,0 +1,173 @@
+* { box-sizing: border-box; }
+html {
+  --pad: 40px;
+  --columns: var(--site-columns);
+  --veil: color-mix(in srgb, var(--site-background) 94%, transparent);
+  background: var(--site-background);
+  color: var(--site-text);
+  font: var(--site-font-size)/1.4 var(--site-font);
+}
+body { margin: 0; padding: var(--pad); }
+main { max-width: var(--site-width); margin: auto; overflow-wrap: anywhere; }
+/* Each page, picture and return link is addressable within index.html.
+   Without :has(), every page remains accessible in document order. */
+.page { scroll-margin-top: var(--pad); }
+@supports selector(:has(:target)) {
+  .page { display: none; }
+  main:not(:has(:target)) .page:first-child,
+  .page:target, .page:has(:target) { display: block; }
+}
+.opening { display: contents; }
+header { grid-column: 1 / -1; flex-basis: 100%; margin-bottom: 1.4em; }
+h1 { margin: 0; font-size: 2em; line-height: 1.3; font-weight: 400; }
+p { margin: 0; line-height: 1.8; opacity: .72; }
+.gallery { gap: 0; }
+.grid { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); }
+.flow { display: flex; flex-wrap: wrap; align-items: start; container-type: inline-size; }
+.work { position: relative; max-width: 100%; min-width: 0; scroll-margin: var(--pad); }
+picture, img { display: block; }
+/* Keep the desktop tile shape on the frame. The photo's own width and
+   height attributes can then reserve its natural space in the phone feed. */
+.grid .work { aspect-ratio: var(--site-tile-aspect); }
+.grid .thumb { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.flow .thumb {
+  width: auto;
+  max-width: 100%;
+  height: 14em;
+  height: calc(125cqw / var(--columns));
+  object-fit: contain;
+  object-position: left top;
+}
+button, a { color: inherit; touch-action: manipulation; }
+button { padding: 0; background: transparent; border: 0; font: inherit; }
+.open { position: absolute; inset: 0; width: 100%; height: 100%; cursor: zoom-in; }
+.open:focus-visible, .close:focus-visible, nav a:focus-visible {
+  outline: 3px solid var(--site-accent);
+  outline-offset: 3px;
+}
+.open:focus-visible { outline-offset: -3px; }
+nav { display: flex; gap: 1em; align-items: center; font-size: .9em; padding: 2em 0; }
+nav span { opacity: .72; }
+nav a { color: var(--site-accent); text-underline-offset: .25em; }
+nav [rel="next"] { margin-left: auto; }
+
+/* The fragment links also work in browsers that predate popovers. */
+button, .lightbox { display: none; }
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: auto;
+  padding: 56px var(--pad);
+  border: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--site-background);
+  color: var(--site-text);
+}
+.lightbox:target { display: grid; place-items: center; }
+.close {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  cursor: pointer;
+  background: var(--site-background);
+}
+.close::before, .close::after {
+  content: "";
+  position: absolute;
+  inset: 50% 11px auto;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.close::after { transform: rotate(-45deg); }
+.close:hover { color: var(--site-accent); }
+/* Let the full text take as many lines as it needs. The image uses the
+   remaining height, even on a landscape phone or at large text sizes. */
+figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  min-width: 0;
+  max-height: calc(100vh - 112px);
+  max-height: calc(100dvh - 112px);
+  text-align: center;
+}
+figure picture { display: contents; }
+.full {
+  min-height: min(90px, 20vh);
+  max-width: 100%;
+  max-height: calc(100vh - 112px);
+  max-height: calc(100dvh - 112px);
+  object-fit: contain;
+}
+figcaption { flex: none; margin: 1em auto 0; max-width: 42em; text-wrap: balance; }
+figcaption strong { display: block; font-size: 1.25em; font-weight: 400; line-height: 1.3; }
+figcaption span { display: block; opacity: .75; line-height: 1.4; margin-top: .2em; }
+@supports selector(:popover-open) {
+  .fallback { display: none; }
+  button { display: block; }
+  .lightbox, .lightbox:target {
+    display: none;
+    width: fit-content;
+    max-width: calc(100% - var(--pad) * 2);
+    height: fit-content;
+    max-height: calc(100% - 112px);
+    padding: 0;
+    background: transparent;
+  }
+  .lightbox:popover-open { display: block; }
+  .lightbox::backdrop {
+    background: var(--site-background);
+    background: var(--veil);
+    pointer-events: auto;
+    cursor: zoom-out;
+  }
+  html:has(.lightbox:popover-open) { overflow: hidden; }
+  html:has(.lightbox:popover-open) :is(.open, nav a) { visibility: hidden; }
+}
+/* A rotated 820 × 1180 tablet still uses its tablet grid, even when
+   previewed with a mouse. Larger touch tablets can be up to 1366px wide. */
+@media (max-width: 1200px), (max-width: 1366px) and (pointer: coarse) {
+  html { --pad: 24px; --columns: var(--site-tablet-columns); }
+}
+@media /* phone */ {
+  html { --pad: 16px; --columns: 1; scrollbar-width: none; }
+  html::-webkit-scrollbar { display: none; }
+  body { padding: 0; }
+  main { max-width: none; }
+  header { padding: 12px var(--pad); margin: 0; flex: none; }
+  nav { padding-inline: var(--pad); flex-wrap: wrap; scroll-snap-align: end; }
+  .gallery { display: block; container-type: normal; }
+  .gallery .work { width: 100%; aspect-ratio: auto; scroll-margin: 0; }
+  /* A block image sets the entire height of its tap target. No screen-sized
+     box, inter-image spacing or forced scroll position in the photo feed. */
+  .gallery .thumb { width: 100%; height: auto; position: static; object-fit: fill; object-position: center; }
+
+  /* The optional cropped layout still advances one screen per swipe. */
+  .phone-crop .opening {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  .phone-crop .opening .work { flex: 1 0 50vh; flex-basis: 50dvh; }
+  .phone-crop .gallery > .work { height: 100vh; height: 100dvh; }
+  .phone-crop .thumb {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    object-fit: cover;
+  }
+  .phone-crop .gallery > * { scroll-snap-align: start; scroll-snap-stop: always; }
+  @media (prefers-reduced-motion: no-preference) {
+    html.phone-crop { scroll-snap-type: y mandatory; }
+  }
+}

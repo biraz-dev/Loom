@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Loom</title>
+    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <style>
+        html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #121212; }
+        canvas { display: block; width: 100%; height: 100%; }
+        #loading { position: absolute; inset: 0; display: flex; align-items: center;
+                   justify-content: center; color: #9a9a9a; font: 16px sans-serif; }
+    </style>
+</head>
+<body>
+    <canvas id="loom_canvas"></canvas>
+    <input id="loom-photos" type="file" accept=".jpg,.jpeg,.jpe,.jfif,.jxl,.jpgxl,.jpegxl,.webp,.avif,.png,.tif,.tiff,.heic,.heif,.hif,.heics,.heifs,.avifs,.exr,.hdr,.bmp,.gif,.ico,.pnm,.pbm,.pgm,.ppm,.pam,.qoi,.ff,.farbfeld,.dds,.tga" multiple hidden>
+    <input id="loom-videos" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" multiple hidden>
+    <script>
+        // A separate instance of Loom does the CPU-intensive work. Only the
+        // selected local File handles and the compiled module cross to it.
+        function createLoomWorker(prepare) {
+            const inline = document.getElementById('loom-bindings');
+            const module = document.querySelector('link[rel="modulepreload"][href*=".js"]');
+            if (!inline && !module) throw new Error('The image worker is unavailable.');
+            const loader = inline
+                ? inline.textContent + '\nconst init = wasm_bindgen, api = wasm_bindgen;'
+                : 'import init, * as api from ' + JSON.stringify(module.href) + ';';
+            const body = loader + '\nself.onmessage = ' + prepare.toString() + ';';
+            const url = URL.createObjectURL(new Blob([body], {type: 'text/javascript'}));
+            try {
+                return new Worker(url, {type: inline ? 'classic' : 'module'});
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        }
+
+        function createLoomConversionWorker() {
+            async function prepare({data}) {
+                try {
+                    const [wasm, originals, formats, max, quality, lossless, exif] = data;
+                    await init({module_or_path: wasm});
+                    const total = originals.length * formats.length;
+                    const batch = new api.LoomConverter(total, max, quality, lossless, exif);
+                    const records = [];
+                    for (const [name, file] of originals) {
+                        const update = step => self.postMessage(['progress', records.length, step + ' · ' + file.name]);
+                        update('Reading');
+                        batch.read(new Uint8Array(await file.arrayBuffer()));
+                        for (const [slot, label] of formats) {
+                            update(label);
+                            records.push(batch.write(name, slot));
+                        }
+                        batch.release();
+                    }
+                    const result = batch.finish();
+                    self.postMessage(['ready', records, result]);
+                } catch (error) {
+                    self.postMessage(['error', String(error)]);
+                }
+            }
+            return createLoomWorker(prepare);
+        }
+
+        // A worker handles one local image at a time. Transfer encoded
+        // buffers back without copying full-resolution pixels to the UI.
+        function loomSiteEncoder(wasm) {
+            const worker = createLoomWorker(async function encode({data}) {
+                try {
+                    const [module, file, format, website] = data;
+                    if (!self.initialized) self.initialized = init({module_or_path: module});
+                    await self.initialized;
+                    const result = format === 'icon'
+                        ? [api.loomIcon(new Uint8Array(await file.arrayBuffer()))]
+                        : await api.loomWebPhoto(file, format, website);
+                    self.postMessage({result}, result.filter(ArrayBuffer.isView).map(v => v.buffer));
+                } catch (error) {
+                    self.postMessage({error: String(error)});
+                }
+            });
+            return {
+                encode(file, format, website) {
+                    return new Promise((resolve, reject) => {
+                        worker.onerror = e => reject(new Error(e.message || 'Image processing failed.'));
+                        worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.result);
+                        worker.postMessage([wasm, file, format, website]);
+                    });
+                },
+                stop() { worker.terminate(); }
+            };
+        }
+
+        async function chooseLoomFavicon(wasm) {
+            const file = await new Promise(resolve => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = document.getElementById('loom-photos').accept;
+                input.onchange = () => resolve(input.files[0]);
+                input.oncancel = () => resolve();
+                input.click();
+            });
+            if (!file) return;
+            const worker = loomSiteEncoder(wasm);
+            try { return (await worker.encode(file, 'icon', false))[0]; }
+            finally { worker.stop(); }
+        }
+
+        // Only the editor uses this bridge. The new tab is a standalone
+        // HTML document with the same bytes for each photo, font and icon.
+        function openLoomPreview(page) {
+            const tab = window.open('about:blank', '_blank');
+            if (!tab) throw new Error('Allow pop-ups for Loom and try Preview in browser again.');
+            tab.opener = null;
+            const loading = tab.document;
+            loading.title = 'Preparing your website · Loom';
+            loading.body.style.cssText = 'margin:0;min-height:100vh;display:grid;place-items:center;background:#121212;color:#ddd;font:16px system-ui';
+            const message = loading.createElement('p');
+            message.style.cssText = 'max-width:32em;padding:24px;text-align:center;overflow-wrap:anywhere';
+            loading.body.append(message);
+            message.textContent = 'Preparing your website…';
+            const urls = new Map();
+            // A tab opened from a local file can have a different opaque
+            // origin from Loom. It can't read the editor's blob: images.
+            const embed = location.protocol === 'file:' || self.origin === 'null';
+            function asset(blob) {
+                if (!embed) return URL.createObjectURL(blob);
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onerror = () => reject(reader.error);
+                    reader.onload = () => resolve(new Blob([reader.result]));
+                    reader.readAsDataURL(blob);
+                });
+            }
+            const mime = {jpg:'image/jpeg', jxl:'image/jxl', webp:'image/webp', avif:'image/avif', png:'image/png',
+                ttf:'font/ttf', otf:'font/otf', woff:'font/woff', woff2:'font/woff2'};
+            const release = () => {
+                for (const url of urls.values()) if (typeof url === 'string') URL.revokeObjectURL(url);
+                urls.clear();
+            };
+            function active() {
+                try { return !tab.closed && tab.document === loading; }
+                catch { return false; }
+            }
+            let html;
+            return {
+                async ready() { return true; },
+                progress(i, total) {
+                    if (!active()) throw new Error('Preview closed.');
+                    message.textContent = 'Preparing photo ' + i + ' of ' + total + '…';
+                },
+                async put(name, bytes) {
+                    if (name === 'index.html') html = new TextDecoder().decode(bytes);
+                    else {
+                        const type = mime[name.split('.').pop()];
+                        urls.set(name, await asset(new Blob([bytes], {type})));
+                    }
+                },
+                async finish() {
+                    if (!active()) throw new Error('Preview closed.');
+                    // Rewrite only generated asset references. Captions, CSS,
+                    // internal page links and external fonts stay untouched.
+                    // Assemble parts so a large gallery never has to fit in a
+                    // single string. The phone and lightbox share each asset.
+                    const parts = [];
+                    let start = 0;
+                    for (const ref of html.matchAll(/(?:\b(?:src|srcset|href)=|url\()"([^"]+)"/g)) {
+                        if (!urls.has(ref[1])) continue;
+                        const end = ref.index + ref[0].length - 1;
+                        parts.push(html.slice(start, end - ref[1].length), urls.get(ref[1]));
+                        start = end;
+                    }
+                    parts.push(html.slice(start));
+                    const url = URL.createObjectURL(new Blob(parts, {type:'text/html;charset=utf-8'}));
+                    if (embed) urls.clear();
+                    urls.set('index.html', url);
+                    tab.location.replace(url + (page ? '#page-' + (page + 1) : ''));
+                    const timer = setInterval(() => {
+                        if (!tab.closed) return;
+                        clearInterval(timer);
+                        release();
+                    }, 1500);
+                    return 'Preview opened in a new tab. Preview again after making changes.';
+                },
+                async fail(error) {
+                    release();
+                    if (active()) {
+                        loading.title = 'Preview unavailable · Loom';
+                        message.textContent = error;
+                    }
+                }
+            };
+        }
+
+        function canSaveLoomFolder() {
+            return typeof window.showDirectoryPicker === 'function' && window.isSecureContext;
+        }
+
+        function pickLoomFolder() {
+            const picker = window.showDirectoryPicker({id:'loom-website', mode:'readwrite'});
+            let parent, root;
+            const files = [];
+            // A name may be in use by either a file or a directory.
+            async function unused(dir, name) {
+                try { await dir.getDirectoryHandle(name); }
+                catch (error) {
+                    if (error.name === 'NotFoundError') return true;
+                    if (error.name !== 'TypeMismatchError') throw error;
+                }
+                return false;
+            }
+            return {
+                async ready() {
+                    try { parent = await picker; }
+                    catch (error) {
+                        if (error.name === 'AbortError') return false;
+                        throw new Error('Folder access unavailable. Choose Website ZIP or try another folder.');
+                    }
+                    return true;
+                },
+                progress() {},
+                async put(path, bytes) {
+                    const parts = path.split('/');
+                    if (parts.some(p => !p || p === '.' || p === '..' || p.includes('\\'))) {
+                        throw new Error('Invalid website path.');
+                    }
+                    files.push([parts, new Blob([bytes])]);
+                },
+                async finish() {
+                    // Wait for every image to succeed before making the
+                    // folder. Keep previous publications and unrelated files.
+                    for (let i = 1; ; i++) {
+                        const name = i === 1 ? 'website' : 'website-' + i;
+                        if (await unused(parent, name)) {
+                            root = await parent.getDirectoryHandle(name, {create:true});
+                            break;
+                        }
+                    }
+                    try {
+                        for (const [parts, data] of files) {
+                            const name = parts.pop();
+                            let dir = root;
+                            for (const part of parts) dir = await dir.getDirectoryHandle(part, {create:true});
+                            if (!await unused(dir, name)) throw new Error('A file with that name already exists.');
+                            const file = await dir.getFileHandle(name, {create:true});
+                            const writer = await file.createWritable();
+                            try { await writer.write(data); await writer.close(); }
+                            catch (error) { await writer.abort().catch(() => {}); throw error; }
+                        }
+                    } catch (error) {
+                        throw new Error(root.name + ' is incomplete. Try a new folder or Website ZIP. ' + error.message);
+                    }
+                    return 'Ready to upload · ' + parent.name + '/' + root.name + '/';
+                },
+                async fail() {}
+            };
+        }
+
+        // Feed the browser picker into the same local drop path as the desktop.
+        function importFiles() {
+            const dataTransfer = new DataTransfer();
+            for (const file of this.files) dataTransfer.items.add(file);
+            this.value = '';
+            if (dataTransfer.files.length) {
+                document.getElementById('loom_canvas').dispatchEvent(
+                    new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer}));
+            }
+        }
+        for (const id of ['loom-photos', 'loom-videos']) {
+            document.getElementById(id).addEventListener('change', importFiles);
+        }
+    </script>
+    <div id="loading">Loading Loom…</div>
+</body>
+</html>

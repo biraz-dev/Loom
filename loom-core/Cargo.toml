@@ -1,0 +1,10 @@
+[package]
+name = "loom-core"
+description = "Manifest format and sequencing logic for Loom. No I/O, no threads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Intentionally no dependencies.
+[dependencies]

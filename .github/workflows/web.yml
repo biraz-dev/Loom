@@ -1,0 +1,70 @@
+# Test on every push, and deploy the browser build to GitHub Pages on pushes to main.
+name: Test and deploy web build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install NASM for the native AVIF decoder
+        run: command -v nasm || (sudo apt-get update && sudo apt-get install -y nasm)
+      - run: cargo test --workspace
+      - name: loom-core builds for wasm32
+        run: cargo build -p loom-core --target wasm32-unknown-unknown
+
+  build-web:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install trunk
+        run: |
+          curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin trunk
+      - name: Build
+        working-directory: loom-gui
+        # Relative public URL so it works under https://<user>.github.io/<repo>/
+        # Rust can include the build account's home in panic locations.
+        run: |
+          RUSTFLAGS="--remap-path-prefix=$HOME=/build" trunk build --release --public-url ./
+          if LC_ALL=C grep -aFl -- "$HOME/" dist/*.wasm; then
+            echo "::error::Local build paths remain in the browser app."
+            exit 1
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: loom-gui/dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build-web
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

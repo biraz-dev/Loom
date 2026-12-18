@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["loom-core", "loom-cli", "loom-gui", "loom-reel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# Shared by the desktop/web handoff and its one-shot command-line reader.
+# Time zone aware release dates (including DST), standard ZIP files without
+# recompressing JPEG/MP4 data, and the scheduler's JSON wire format.
+[workspace.dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "wasmbind"] }
+zip = { version = "2.6.1", default-features = false }
+tinyjson = "2.5.1"
+# HEIF stills and their metadata, including a browser-compatible AV1 reader.
+heifer = { version = "1.4.0", default-features = false, features = ["heic", "avif"] }
+# One baseline for thumbnails, Instagram, website exports and the Reel renderer.
+image = { version = "0.25.10", default-features = false, features = [
+    "jpeg", "png", "webp", "tiff", "exr", "hdr", "bmp", "gif", "ico", "pnm", "qoi", "ff", "dds", "tga",
+] }
+
+[profile.release]
+opt-level = 2
+
+# Image decoding is painfully slow unoptimised; keep dependencies fast in dev.
+[profile.dev.package."*"]
+opt-level = 2

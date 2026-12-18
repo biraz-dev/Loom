@@ -1,0 +1,57 @@
+[package]
+name = "loom-gui"
+description = "egui front end for Loom (desktop and browser prototype)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+zip.workspace = true
+tinyjson.workspace = true
+# Identify copies we made by their exact bytes, even after a rename.
+sha2 = "0.10.9"
+# Enable HEIC and AVIF writers only in the app which makes conversions.
+heifer = { workspace = true, features = ["avif-encoder"] }
+loom-core = { path = "../loom-core" }
+# Photo readers and fonts are shared with the desktop video renderer.
+loom-reel = { path = "../loom-reel" }
+
+# eframe: the egui app framework; one codebase for desktop and web.
+# Default features trimmed: glow (OpenGL) instead of wgpu is much smaller,
+# and we skip system fonts, accesskit and the web screen reader for now.
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "clipboard",
+    "wayland",
+    "x11",
+] }
+
+# Website image writers. image provides ravif, JPEG and WebP. The modular
+# JPEG XL encoder uses zune-core's options and no additional thread pool.
+image = { workspace = true, features = ["avif"] }
+zune-jpegxl = { version = "0.5.3", default-features = false, features = ["std"] }
+zune-core = { version = "0.5.4", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Private, automatically cleaned directories for local browser previews.
+tempfile = "3.27"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Needed to start the eframe web runner, find the canvas element, and keep
+# the sequence in the browser (localStorage) between visits.
+wasm-bindgen-futures = "0.4"
+# Reuse the app's compiled module on a worker for full-size conversions.
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = ["Document", "Window", "HtmlCanvasElement", "Storage",
+    # Opening the Instagram tab by URL and downloading a queue locally.
+    "Location", "Blob", "Url", "HtmlAnchorElement",
+    # Review a local Reel from the profile with browser playback controls.
+    "HtmlDialogElement", "HtmlMediaElement", "File",
+    # A small local frame for video-only Reels, without uploading the file.
+    "HtmlElement", "HtmlVideoElement", "CanvasRenderingContext2d", "ImageData",
+    "ImageBitmap", "Worker", "MessageEvent", "ErrorEvent",
+    # Match AVIF colour and orientation in the UI and the website worker.
+    "WorkerGlobalScope", "OffscreenCanvas", "OffscreenCanvasRenderingContext2d"] }
